@@ -1,0 +1,64 @@
+# Multi-stage Dockerfile for Suit Tracker Backend Server
+
+# Build stage
+FROM denoland/deno:2.1.4 AS builder
+
+# Set working directory
+WORKDIR /app
+
+# Copy lib directory (shared dependency)
+COPY lib/ ./lib/
+
+# Copy server files
+COPY server/ ./server/
+
+# Change to server directory for build
+WORKDIR /app/server
+
+# Cache dependencies
+RUN deno cache main.ts
+
+# Build the server binary
+RUN deno compile \
+    --output build/server \
+    --target x86_64-unknown-linux-gnu \
+    ./main.ts
+
+# Runtime stage
+FROM alpine:3.19
+
+# Install necessary runtime dependencies
+RUN apk add --no-cache \
+    libc6-compat \
+    ca-certificates \
+    wget
+
+# Create app directory and user for security
+RUN addgroup -g 1001 -S appuser && \
+    adduser -S appuser -u 1001 -G appuser
+
+WORKDIR /app
+
+# Copy the compiled server binary from builder stage
+COPY --from=builder /app/server/build/server /app/server
+
+# Create tmp directory for SQLite database with proper permissions
+RUN mkdir -p /app/tmp && \
+    chown -R appuser:appuser /app && \
+    chmod +x /app/server
+
+# Switch to non-root user
+USER appuser
+
+# Set environment variables
+ENV SERVER_PORT=8080
+
+# Expose the port
+EXPOSE 8080
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/_health || exit 1
+
+# Run the server
+CMD ["./server"]

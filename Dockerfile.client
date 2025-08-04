@@ -1,0 +1,47 @@
+# Multi-stage Dockerfile for Suit Tracker Frontend Client
+
+# Build stage
+FROM denoland/deno:2.1.4 AS builder
+
+# Set working directory
+WORKDIR /app
+
+# Copy lib directory (shared dependency)
+COPY lib/ ./lib/
+
+# Copy client files
+COPY client/ ./client/
+
+# Set environment variables for build
+ENV NODE_ENV=production
+ENV SERVER_PORT=8080
+ENV CLIENT_PORT=3000
+ENV SERVER_BASE_URL=http://localhost
+
+# Change to client directory for build
+WORKDIR /app/client
+
+# Cache dependencies
+RUN deno cache src/index.tsx
+
+# Build the client application
+RUN deno run -A npm:vite build
+
+# Runtime stage
+FROM nginx:1.27-alpine
+
+# Copy built static assets from builder stage
+COPY --from=builder /app/client/build/ /usr/share/nginx/html/
+
+# Copy custom nginx configuration
+COPY nginx.conf /etc/nginx/nginx.conf
+
+# Expose port 80
+EXPOSE 80
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost/health || exit 1
+
+# Start nginx
+CMD ["nginx", "-g", "daemon off;"]
